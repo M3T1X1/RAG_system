@@ -4,45 +4,37 @@ import streamlit as st
 
 import backend
 
-st.set_page_config(page_title="RAG — materiały kursowe")
-st.title("Pytania do materiałów kursowych")
+st.set_page_config(page_title="RAG — course materials")
+st.title("Questions about the course materials")
 
-
-def liczba_dokumentow(n: int) -> str:
-    if n == 1:
-        return "1 dokument"
-    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
-        return f"{n} dokumenty"
-    return f"{n} dokumentów"
-
-
-licznik = st.empty()
+counter = st.empty()
 
 ready = backend.model_available()
 if not ready:
-    st.warning(f"Model niedostępny. Uruchom Ollamę i `ollama pull {backend.MODEL}`.")
+    st.warning(f"Model not available. Start Ollama and run `ollama pull {backend.MODEL}`.")
 
-with st.expander("Dodaj nowe dokumenty"):
-    uploads = st.file_uploader("Wybierz pliki PDF", type="pdf", accept_multiple_files=True)
+with st.expander("Add new documents"):
+    uploads = st.file_uploader("Choose PDF files", type="pdf", accept_multiple_files=True)
     for f in uploads or []:
         if backend.save_upload(f.name, f.getvalue()):
-            st.success(f"Dodano: {f.name}")
+            st.success(f"Added: {f.name}")
         else:
-            st.error(f"{f.name} nie jest poprawnym plikiem PDF.")
+            st.error(f"{f.name} is not a valid PDF file.")
 
-licznik.caption(f"W kolekcji: {liczba_dokumentow(len(backend.list_documents()))} PDF")
+n_documents = len(backend.list_documents())
+counter.caption(f"In the collection: {n_documents} PDF document{'' if n_documents == 1 else 's'}")
 
-question = st.text_input("Twoje pytanie", placeholder="Np. Czym jest anomalia Belady'ego?")
+question = st.text_input("Your question (English or Polish)", placeholder="e.g. What is Belady's anomaly?")
 
-if st.button("Zapytaj", type="primary", disabled=not question or not ready):
+if st.button("Ask", type="primary", disabled=not question or not ready):
     if not backend.index_is_current():
-        with st.spinner("Indeksowanie dokumentów (przy pierwszym uruchomieniu lub po zmianie plików)…"):
+        with st.spinner("Indexing documents (on first run or after the files change)…"):
             n = backend.build_index()
-        st.info(f"Zaindeksowano {n} fragmentów.")
-    with st.spinner("Szukam odpowiedzi i weryfikuję ją ze źródłami…"):
+        st.info(f"Indexed {n} passages.")
+    with st.spinner("Searching for an answer and checking it against the sources…"):
         result = backend.answer(question)
 
-    st.subheader("Odpowiedź")
+    st.subheader("Answer")
     if result.found:
         st.write(result.text)
     else:
@@ -50,7 +42,7 @@ if st.button("Zapytaj", type="primary", disabled=not question or not ready):
     for w in result.warnings:
         st.warning(w)
     if result.sources:
-        st.subheader("Źródła")
+        st.subheader("Sources")
         for s in result.sources:
-            with st.expander(f"[{s.number}] {s.document}, s. {s.page} (trafność {s.score:.2f})"):
+            with st.expander(f"[{s.number}] {s.document}, p. {s.page} (relevance {s.score:.2f})"):
                 st.write(s.text)

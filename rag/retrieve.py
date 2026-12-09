@@ -6,7 +6,7 @@ from functools import lru_cache
 from sentence_transformers import CrossEncoder
 
 from . import index
-from .ingest import Chunk
+from .ingest import CHUNK_CHARS, Chunk
 
 RERANK_MODEL = "BAAI/bge-reranker-v2-m3"   # multilingual cross-encoder
 CANDIDATES = 50                            # dense-search candidates passed to the reranker
@@ -24,10 +24,15 @@ def reranker() -> CrossEncoder:
     return CrossEncoder(RERANK_MODEL, max_length=512)
 
 
-def retrieve(question: str, top_k: int) -> list[Hit]:
-    faiss_index, chunks = index.load()
-    _, ids = faiss_index.search(index.embed_query(question), CANDIDATES)
-    candidates = [chunks[i] for i in ids[0] if i != -1]
+def dense_candidates(question: str, n: int = CANDIDATES, chunk_chars: int = CHUNK_CHARS) -> list[Chunk]:
+    """First stage: the n chunks closest to the question in embedding space."""
+    faiss_index, chunks = index.load(chunk_chars)
+    _, ids = faiss_index.search(index.embed_query(question), n)
+    return [chunks[i] for i in ids[0] if i != -1]
+
+
+def retrieve(question: str, top_k: int, chunk_chars: int = CHUNK_CHARS) -> list[Hit]:
+    candidates = dense_candidates(question, CANDIDATES, chunk_chars)
     if not candidates:
         return []
 
