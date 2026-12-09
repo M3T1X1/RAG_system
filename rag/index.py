@@ -16,7 +16,7 @@ INDEX_VERSION = 2   # bump when chunking/extraction changes, so old indexes are 
 
 
 def index_dir(chunk_chars: int) -> Path:
-    """One index per chunk size, so experiments with other sizes leave the app's index intact."""
+    """One index per chunk size, so indexes built with different sizes do not overwrite each other."""
     return INDEX_ROOT / f"chunks_{chunk_chars}"
 
 

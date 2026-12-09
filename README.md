@@ -8,6 +8,8 @@ system should say "I could not find this information" rather than guess.
 The interface is in English. The document collection contains both English and Polish lectures,
 and each answer is written in the language of the question.
 
+Full project documentation: [docs/RAG_Final_Documentation.pdf](docs/RAG_Final_Documentation.pdf).
+
 ![A Polish question answered from an English lecture, with a citation](docs/screenshots/02_answer_pl.png)
 
 ## Running
@@ -22,7 +24,7 @@ streamlit run app.py            # http://localhost:8501
 ```
 
 On the first run the Hugging Face models (`intfloat/multilingual-e5-base`,
-`BAAI/bge-reranker-v2-m3`) are downloaded and the index is built (about 4 min on a CPU for
+`BAAI/bge-reranker-v2-m3`) are downloaded and the index is built (about 3 min on a CPU for
 94 PDFs). The index is rebuilt automatically when files in `pdf_files/` change or when
 `INDEX_VERSION` in `rag/index.py` is increased.
 
@@ -78,7 +80,7 @@ New PDFs can be added under "Add new documents"; the index is rebuilt on the nex
 ## Evaluation
 
 ```bash
-python -m eval.run_eval            # all questions (about 16 min)
+python -m eval.run_eval            # all questions (about 10 min, +3 min if the index is rebuilt)
 python -m eval.run_eval Q08 U03    # selected ones; updates only these entries
 ```
 
@@ -94,14 +96,16 @@ collection, a false premise). Results are written to `eval/results.json` and `ev
 | Retrieval: correct page in the top 5 | 15/15 |
 | Citation points to the correct document and page | 15/15 |
 | Traps: refusal without hallucination | 4/4 |
-| False premise (U05) | partial: refusal instead of a correction |
-| Mean answer time | about 48 s (generation + verification) |
+| False premise (U05) | premise corrected with a citation; second sentence partly ungrammatical |
+| Mean answer time | about 26 s, of which about 17 s is reranking on the CPU |
 
 ## Limitations
 
 - `qwen2.5:14b` sometimes switches to Chinese in the middle of an answer. A retry with a
   correction usually helps; if it does not, the user gets a refusal.
-- Retries use `temperature = 0.3`, so answers that needed them are not fully reproducible.
+- Retries use `temperature = 0.3`, so answers that needed them are not fully reproducible. Even at
+  `temperature = 0` two runs can differ: U05 was refused in an earlier run.
+- Answers in Polish are occasionally ungrammatical, even when their content is right.
 - The test set has 20 questions: it is a quality check, not a statistical measurement.
 - A table that starts at the top of a page right after a table with the same number of columns
   may wrongly inherit that table's header.
