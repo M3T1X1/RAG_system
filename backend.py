@@ -6,6 +6,7 @@ from pathlib import Path
 import ollama
 
 from rag import generate, index, retrieve
+from rag.ingest import CHUNK_CHARS
 
 PDF_DIR = Path(__file__).resolve().parent / "pdf_files"
 MODEL = generate.MODEL
@@ -27,6 +28,7 @@ class Answer:
     sources: list[Source] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     found: bool = True
+    retrieved: list[Source] = field(default_factory=list)   # every passage given to the model
 
 
 def list_documents() -> list[str]:
@@ -49,39 +51,40 @@ def save_upload(name: str, data: bytes) -> bool:
     return True
 
 
-def index_is_current() -> bool:
-    return index.is_current(PDF_DIR)
+def index_is_current(chunk_chars: int = CHUNK_CHARS) -> bool:
+    return index.is_current(PDF_DIR, chunk_chars)
 
 
-def build_index() -> int:
+def build_index(chunk_chars: int = CHUNK_CHARS) -> int:
     """Index all PDFs; returns the number of chunks."""
-    return index.build(PDF_DIR)
+    return index.build(PDF_DIR, chunk_chars)
 
 
-def answer(question: str, top_k: int = TOP_K) -> Answer:
-    if not index_is_current():
-        build_index()
+def answer(question: str, top_k: int = TOP_K, chunk_chars: int = CHUNK_CHARS, verify: bool = True) -> Answer:
+    """verify=False skips the second LLM pass; it only adds warnings and never changes the answer."""
+    if not index_is_current(chunk_chars):
+        build_index(chunk_chars)
 
     refusal = generate.not_found(generate.detect_language(question))
-    hits = retrieve.retrieve(question, top_k)
+    hits = retrieve.retrieve(question, top_k, chunk_chars)
     if not hits:                                   # nothing relevant: refuse without calling the LLM
         return Answer(refusal, found=False)
+    retrieved = [Source(n, h.chunk.document, h.chunk.page, h.chunk.text, h.score)
+                 for n, h in enumerate(hits, start=1)]
 
     text = generate.generate(question, hits)
     if generate.is_not_found(text):
-        return Answer(refusal, found=False)
+        return Answer(refusal, found=False, retrieved=retrieved)
 
     valid, invalid = generate.cited_numbers(text, len(hits))
     warnings = []
     if invalid:
-        warnings.append(f"Odpowiedź powołuje się na nieistniejące źródła: {invalid}.")
+        warnings.append(f"The answer cites sources that do not exist: {invalid}.")
     if not valid:
-        warnings.append("Odpowiedź nie zawiera cytatów — traktuj ją ostrożnie.")
-    unsupported = generate.verify(question, text, hits)
+        warnings.append("The answer contains no citations — treat it with caution.")
+    unsupported = generate.verify(question, text, hits) if verify else []
     if unsupported:
-        warnings.append("Weryfikacja wykazała twierdzenia bez pokrycia w źródłach: "
+        warnings.append("Verification found claims not supported by the sources: "
                         + "; ".join(unsupported))
 
-    sources = [Source(n, hits[n - 1].chunk.document, hits[n - 1].chunk.page,
-                      hits[n - 1].chunk.text, hits[n - 1].score) for n in valid]
-    return Answer(text, sources, warnings)
+    return Answer(text, [retrieved[n - 1] for n in valid], warnings, retrieved=retrieved)

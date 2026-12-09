@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pymupdf
 
-CHUNK_CHARS = 1000      # target chunk length
-OVERLAP_CHARS = 200     # text carried over from the previous chunk
+CHUNK_CHARS = 1000      # default target chunk length
+OVERLAP_RATIO = 0.2     # share of a chunk carried over into the next one (200 chars for 1000)
 MARGIN_PT = 55          # running header/footer zone at the top and bottom of a page
 
 FOOTER_RE = re.compile(r"^(Page|Strona)\s+\d+\s+(of|z)\s+\d+$")
@@ -103,12 +103,12 @@ def _page_blocks(page: pymupdf.Page, title: str, tables: list[_Table]) -> list[s
     return [piece for _, pieces in sorted(items, key=lambda i: i[0]) for piece in pieces]
 
 
-def _split_long(text: str) -> list[str]:
+def _split_long(text: str, chunk_chars: int) -> list[str]:
     """Split an oversized block at sentence boundaries."""
     sentences = re.split(r"(?<=[.!?])\s+", text)
     parts, current = [], ""
     for s in sentences:
-        if current and len(current) + len(s) > CHUNK_CHARS:
+        if current and len(current) + len(s) > chunk_chars:
             parts.append(current)
             current = ""
         current = f"{current} {s}".strip()
@@ -117,13 +117,14 @@ def _split_long(text: str) -> list[str]:
     return parts
 
 
-def chunk_page(blocks: list[str]) -> list[str]:
-    pieces = [p for b in blocks for p in (_split_long(b) if len(b) > CHUNK_CHARS else [b])]
+def chunk_page(blocks: list[str], chunk_chars: int = CHUNK_CHARS) -> list[str]:
+    overlap = int(chunk_chars * OVERLAP_RATIO)
+    pieces = [p for b in blocks for p in (_split_long(b, chunk_chars) if len(b) > chunk_chars else [b])]
     chunks, current = [], ""
     for piece in pieces:
-        if current and len(current) + len(piece) > CHUNK_CHARS:
+        if current and len(current) + len(piece) > chunk_chars:
             chunks.append(current)
-            tail = current[-OVERLAP_CHARS:]
+            tail = current[-overlap:]
             current = tail[tail.find(" ") + 1:] if " " in tail else ""
         current = f"{current} {piece}".strip()
     if current:
@@ -131,13 +132,13 @@ def chunk_page(blocks: list[str]) -> list[str]:
     return chunks
 
 
-def load_pdf(path: Path) -> list[Chunk]:
+def load_pdf(path: Path, chunk_chars: int = CHUNK_CHARS) -> list[Chunk]:
     doc = pymupdf.open(path)
     title = _clean(doc.metadata.get("title") or "") or path.stem
     chunks, previous = [], None
     for page in doc:
         tables = _page_tables(page, previous)
-        for text in chunk_page(_page_blocks(page, title, tables)):
+        for text in chunk_page(_page_blocks(page, title, tables), chunk_chars):
             chunks.append(Chunk(path.name, title, page.number + 1, text))
         # Only a table reaching the bottom of the page can continue on the next one.
         last = tables[-1] if tables else None

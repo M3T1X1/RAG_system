@@ -1,15 +1,20 @@
-# RAG — pytania do materiałów kursowych
+# RAG — questions about course materials
 
-Aplikacja odpowiada na pytania (PL/EN) na podstawie kolekcji PDF-ów z wykładami i podaje
-cytowane źródła (plik i strona). Wszystko działa lokalnie: embeddingi, reranker i LLM
-(Ollama, `qwen2.5:14b`) bez zewnętrznego API. Priorytetem jest wierność źródłom: system ma
-odpowiedzieć „nie znalazłem” zamiast zgadywać.
+The application answers questions (in English or Polish) from a collection of lecture PDFs and
+cites its sources (file and page). Everything runs locally: embeddings, reranker and LLM
+(Ollama, `qwen2.5:14b`), with no external API. Faithfulness to the sources comes first: the
+system should say "I could not find this information" rather than guess.
 
-![Odpowiedź z cytatem](docs/screenshots/02_answer_pl.png)
+The interface is in English. The document collection contains both English and Polish lectures,
+and each answer is written in the language of the question.
 
-## Uruchomienie
+Full project documentation: [docs/RAG_Final_Documentation.pdf](docs/RAG_Final_Documentation.pdf).
 
-Wymagania: Python 3.13, [Ollama](https://ollama.com), ok. 10 GB VRAM/RAM na model.
+![A Polish question answered from an English lecture, with a citation](docs/screenshots/02_answer_pl.png)
+
+## Running
+
+Requirements: Python 3.13, [Ollama](https://ollama.com), about 10 GB of VRAM/RAM for the model.
 
 ```bash
 python -m venv venv && source venv/bin/activate
@@ -18,87 +23,89 @@ ollama pull qwen2.5:14b
 streamlit run app.py            # http://localhost:8501
 ```
 
-Przy pierwszym uruchomieniu pobierają się modele z Hugging Face
-(`intfloat/multilingual-e5-base`, `BAAI/bge-reranker-v2-m3`) i budowany jest indeks
-(ok. 4 min na CPU dla 94 PDF-ów). Indeks jest przebudowywany automatycznie po zmianie
-plików w `pdf_files/` lub podbiciu `INDEX_VERSION` w `rag/index.py`.
+On the first run the Hugging Face models (`intfloat/multilingual-e5-base`,
+`BAAI/bge-reranker-v2-m3`) are downloaded and the index is built (about 3 min on a CPU for
+94 PDFs). The index is rebuilt automatically when files in `pdf_files/` change or when
+`INDEX_VERSION` in `rag/index.py` is increased.
 
-## Struktura
+## Structure
 
 ```
-app.py              interfejs Streamlit
-backend.py          warstwa między UI a pipeline'em (answer(), upload, stan indeksu)
-rag/ingest.py       ekstrakcja tekstu i tabel z PDF, podział na fragmenty
-rag/index.py        embeddingi + indeks FAISS (index/)
-rag/retrieve.py     wyszukiwanie wektorowe + reranking
-rag/generate.py     generowanie odpowiedzi, kontrola języka, weryfikacja
-eval/               zestaw testowy, skrypt ewaluacji, wyniki
-pdf_files/          kolekcja dokumentów (94 wykłady, 10 kursów, PL + EN)
+app.py              Streamlit interface
+backend.py          layer between the UI and the pipeline (answer(), upload, index state)
+rag/ingest.py       text and table extraction from PDFs, splitting into passages
+rag/index.py        embeddings + FAISS index (index/chunks_1000/)
+rag/retrieve.py     vector search + reranking
+rag/generate.py     answer generation, language control, verification
+eval/               test set, evaluation script, results
+pdf_files/          document collection (94 lectures, 10 courses, English + Polish)
 ```
 
 ## Pipeline
 
-**Indeksowanie**
-1. PyMuPDF wyciąga tekst strona po stronie; pomijane są nagłówki i stopki.
-2. Tabele są wykrywane przez `find_tables()` i zapisywane wiersz po wierszu jako
-   `nagłówek: wartość; …`, tak by wartości nie mieszały się między wierszami. Tabele
-   przechodzące na kolejną stronę dziedziczą nagłówek. Wykładniki są zachowywane (`10^23`).
-3. Fragmenty po ok. 1000 znaków z zakładką 200, w obrębie jednej strony (cytat = plik + strona).
-4. Embeddingi `multilingual-e5-base` (PL i EN w jednej przestrzeni) → FAISS `IndexFlatIP`.
+**Indexing**
+1. PyMuPDF extracts text page by page; running headers and footers are skipped.
+2. Tables are detected with `find_tables()` and written row by row as
+   `header: value; …`, so values from different rows do not get mixed. A table that continues
+   on the next page inherits its header. Superscripts are kept (`10^23`).
+3. Passages of about 1000 characters with a 200-character overlap, within a single page
+   (citation = file + page).
+4. `multilingual-e5-base` embeddings (Polish and English in one vector space) → FAISS `IndexFlatIP`.
 
-**Odpowiadanie**
-1. Wyszukiwanie wektorowe: 50 kandydatów.
-2. Reranking cross-encoderem `bge-reranker-v2-m3`: top 5, próg trafności 0,15. Bez
-   trafnych fragmentów system odmawia bez wywoływania LLM.
-3. Generowanie (`temperature = 0`) z promptem: tylko informacje z fragmentów, cytat `[n]` po
-   każdym zdaniu, dokładna formułka odmowy, bez podstawiania danych innego obiektu
-   (np. innej wersji standardu).
-4. Język odpowiedzi = język pytania (wykrywany słownikowo). Odpowiedź w innym języku
-   lub innym alfabecie jest generowana ponownie (max 3 próby), a potem zamieniana na odmowę.
-5. Kontrola cytatów w kodzie: numery spoza zakresu źródeł → ostrzeżenie.
-6. Weryfikacja: drugie wywołanie LLM wskazuje twierdzenia bez pokrycia w źródłach. W kodzie
-   odrzucane są fałszywe alarmy: zdania o braku informacji, „twierdzenia” nieobecne
-   w odpowiedzi oraz zdania przepisane niemal dosłownie ze źródła.
+**Answering**
+1. Vector search: 50 candidates.
+2. Reranking with the `bge-reranker-v2-m3` cross-encoder: top 5, relevance threshold 0.15. If no
+   passage is relevant, the system refuses without calling the LLM.
+3. Generation (`temperature = 0`) with a prompt that allows only information from the passages,
+   requires a citation `[n]` after every sentence and an exact refusal sentence, and forbids
+   substituting data about a different object (e.g. another version of a standard).
+4. Answer language = question language (detected from function words). An answer in the other
+   language or in another script is generated again (at most 3 attempts) and then replaced by a
+   refusal.
+5. Citation check in code: numbers outside the range of sources → warning.
+6. Verification: a second LLM call lists claims not supported by the sources. False alarms are
+   filtered out in code: statements about missing information, "claims" that do not appear in
+   the answer, and sentences copied almost verbatim from a source.
 
-## Działanie
+## In use
 
-| Pytanie po angielsku, kilka źródeł | Brak odpowiedzi w dokumentach |
+| English question, several sources | Not in the documents (they cover Wi-Fi 7, not Wi-Fi 8): refusal |
 |---|---|
 | ![](docs/screenshots/03_answer_en.png) | ![](docs/screenshots/04_refusal.png) |
 
-Nowe PDF-y można dodać przez „Dodaj nowe dokumenty”; indeks przebuduje się przy następnym
-pytaniu.
+New PDFs can be added under "Add new documents"; the index is rebuilt on the next question.
 
-![Dodawanie dokumentów](docs/screenshots/01_start.png)
+![Adding documents](docs/screenshots/01_start.png)
 
-## Ewaluacja
+## Evaluation
 
 ```bash
-python -m eval.run_eval            # wszystkie pytania (ok. 16 min)
-python -m eval.run_eval Q08 U03    # wybrane; aktualizuje tylko te wpisy
+python -m eval.run_eval            # all questions (about 10 min, +3 min if the index is rebuilt)
+python -m eval.run_eval Q08 U03    # selected ones; updates only these entries
 ```
 
-`eval/questions.json` zawiera 20 pytań z oczekiwaną odpowiedzią oraz dokumentem i stroną:
-15 z odpowiedzią w kolekcji (fakty, obliczenia, tabele, pytania wielodokumentowe
-i międzyjęzykowe) oraz 5 pułapek (temat spoza kolekcji, sąsiedni fakt obecny w kolekcji,
-fałszywe założenie). Wyniki trafiają do `eval/results.json` i `eval/results.md`
-(do ręcznej oceny).
+`eval/questions.json` contains 20 questions with the expected answer and the document and page:
+15 answerable from the collection (facts, calculations, tables, multi-document and cross-language
+questions) and 5 traps (topic outside the collection, a neighbouring fact present in the
+collection, a false premise). Results are written to `eval/results.json` and `eval/results.md`
+(for manual review).
 
-| Kategoria | Wynik |
+| Category | Result |
 |---|---|
-| Pytania z odpowiedzią: poprawna odpowiedź | 15/15 |
-| Retrieval: właściwa strona w top-5 | 15/15 |
-| Cytat wskazuje właściwy dokument i stronę | 15/15 |
-| Pułapki: odmowa bez halucynacji | 4/4 |
-| Fałszywe założenie (U05) | częściowo: odmowa zamiast sprostowania |
-| Średni czas odpowiedzi | ok. 48 s (generowanie + weryfikacja) |
+| Answerable questions: correct answer | 15/15 |
+| Retrieval: correct page in the top 5 | 15/15 |
+| Citation points to the correct document and page | 15/15 |
+| Traps: refusal without hallucination | 4/4 |
+| False premise (U05) | premise corrected with a citation; second sentence partly ungrammatical |
+| Mean answer time | about 26 s, of which about 17 s is reranking on the CPU |
 
-## Ograniczenia
+## Limitations
 
-- `qwen2.5:14b` czasem przechodzi na chiński w połowie odpowiedzi. Ponowienie z poprawką
-  zwykle pomaga; jeśli nie, użytkownik dostaje odmowę.
-- Ponowienia mają `temperature = 0.3`, więc odpowiedzi, które ich wymagały, nie są
-  w pełni powtarzalne.
-- Zestaw testowy ma 20 pytań: to sprawdzian jakości, nie miara statystyczna.
-- Tabela zaczynająca się na górze strony tuż po tabeli o tej samej liczbie kolumn może
-  błędnie odziedziczyć jej nagłówek.
+- `qwen2.5:14b` sometimes switches to Chinese in the middle of an answer. A retry with a
+  correction usually helps; if it does not, the user gets a refusal.
+- Retries use `temperature = 0.3`, so answers that needed them are not fully reproducible. Even at
+  `temperature = 0` two runs can differ: U05 was refused in an earlier run.
+- Answers in Polish are occasionally ungrammatical, even when their content is right.
+- The test set has 20 questions: it is a quality check, not a statistical measurement.
+- A table that starts at the top of a page right after a table with the same number of columns
+  may wrongly inherit that table's header.

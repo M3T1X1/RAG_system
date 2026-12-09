@@ -150,13 +150,13 @@ def verify(question: str, answer: str, hits: list[Hit]) -> list[str]:
     try:
         result = json.loads(response.message.content)
     except json.JSONDecodeError:
-        return ["Nie udało się zweryfikować odpowiedzi."]
+        return ["The answer could not be verified."]
     if result.get("supported"):
         return []
     claims = result.get("unsupported_claims") or []
     real = [c for c in claims if _is_real_claim(c, answer) and not _in_sources(c, hits)]
     # The verifier said "unsupported" but every claim it named was filtered out: no warning.
-    return real if claims else ["(bez szczegółów)"]
+    return real if claims else ["(no details)"]
 
 
 def _words(text: str) -> list[str]:
