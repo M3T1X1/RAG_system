@@ -5,7 +5,7 @@ import streamlit as st
 import backend
 
 st.set_page_config(page_title="RAG — course materials")
-st.title("Questions about the course materials")
+st.title("Ask the course materials")
 
 counter = st.empty()
 

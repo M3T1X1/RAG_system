@@ -8,7 +8,7 @@ system should say "I could not find this information" rather than guess.
 The interface is in English. The document collection contains both English and Polish lectures,
 and each answer is written in the language of the question.
 
-![Answer with a citation](docs/screenshots/02_answer_pl.png)
+![A Polish question answered from an English lecture, with a citation](docs/screenshots/02_answer_pl.png)
 
 ## Running
 
@@ -67,7 +67,7 @@ pdf_files/          document collection (94 lectures, 10 courses, English + Poli
 
 ## In use
 
-| English question, several sources | No answer in the documents |
+| English question, several sources | Not in the documents (they cover Wi-Fi 7, not Wi-Fi 8): refusal |
 |---|---|
 | ![](docs/screenshots/03_answer_en.png) | ![](docs/screenshots/04_refusal.png) |
 
